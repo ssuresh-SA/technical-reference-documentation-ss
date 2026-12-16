@@ -1,0 +1,206 @@
+// = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = =
+// SUSE Technical Reference Documentation
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+//
+// DOCUMENT ATTRIBUTES AND VARIABLES
+//
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+// 1. Define and use variables (document attributes) in this file.
+// 2. Develop content in the adoc file.
+// 3. Update the docinfo.xml file, if needed.
+// 4. Update DC file (at a minimum, deactivate DRAFT mode)
+//
+// = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = =
+
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+// ARTICLE IDENTIFIER
+//   Provide a unique article identifier.
+//   This is typically a series of words (often from the document title)
+//   separated by hyphens (-).
+//   (e.g., "rancher-kubflow-deployment")
+:article-id: rc-suse-telco-everpure-flasharray
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+// DOCUMENT TYPE
+//   Set the document type.
+//   Options include:
+//   - Getting Started
+//   - Reference Configuration
+//   - Reference Implementation
+//   - Enterprise Architecture
+:doctype: Reference Configuration
+// = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = =
+
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+// DOCUMENT REVISION HISTORY
+//
+// Provide a complete revision history in reverse chronological order.
+// Set docdate to the most recent revision.
+//-
+:rev1-date: 2026-12-16
+:rev1-description: Original version
+:docdate: {rev1-date}
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+// TECHNICAL COMPONENTS
+//   Identify the technical components featured in the guide.
+//   Use variables to store information about the solution components.
+//   This makes it much easier to update the document for future
+//   version upgrades, URL changes, etc.
+// -
+
+// SUSE Telco Cloud
+:stc-provider: SUSE
+:stc-brand: {stc-provider}® Telco Cloud
+:stc-long: SUSE Telco Cloud
+:stc: {stc-long}
+:stc-website: https://www.suse.com/telco
+:stc-docs: https://documentation.suse.com/suse-edge/3.7/html/edge/atip.html
+
+// SUSE Rancher Prime
+:srancher-provider: SUSE
+:srancher-brand: {srancher-provider}® Rancher Prime
+:srancher-long: SUSE Rancher Prime
+:srancher: {srancher-long}
+:srancher-website: https://www.suse.com/products/rancher/
+:srancher-docs: https://documentation.suse.com/cloudnative/rancher-manager/latest/en/
+
+// SUSE Rancher Fleet (GitOps / Continuous Delivery engine)
+:fleet-provider: SUSE
+:fleet-brand: {srancher-brand} Continuous Delivery (Fleet)
+:fleet-long: SUSE Rancher Fleet
+:fleet: {fleet-long}
+:fleet-docs: https://documentation.suse.com/suse-edge/3.7/html/edge/components-fleet.html
+
+// SUSE Rancher Kubernetes Engine (RKE2)
+:rke2-provider: SUSE
+:rke2-brand: {rke2-provider}® RKE2
+:rke2-long: SUSE Rancher Kubernetes Engine (RKE2)
+:rke2: RKE2
+:rke2-docs: https://documentation.suse.com/cloudnative/rke2/
+
+// SUSE Linux Micro
+:slmicro-provider: SUSE
+:slmicro-brand: {slmicro-provider}® Linux Micro
+:slmicro-long: SUSE Linux Micro
+:slmicro: {slmicro-long}
+:slmicro-website: https://www.suse.com/products/micro/
+
+// SUSE Edge Image Builder
+:eib-provider: SUSE
+:eib-long: SUSE Edge Image Builder
+:eib: Edge Image Builder (EIB)
+:eib-docs: https://documentation.suse.com/suse-edge/3.7/html/edge/components-eib.html
+
+// SUSE Edge Virtualization (KubeVirt)
+:eve-provider: SUSE
+:eve-long: SUSE Edge Virtualization
+:eve: {eve-long}
+:eve-docs: https://documentation.suse.com/suse-edge/3.7/html/edge/
+
+// Declarative bare-metal provisioning and networking
+:metallb-long: MetalLB
+:metallb: {metallb-long}
+:capi-long: Cluster API (CAPI) / Metal3
+:capi: {capi-long}
+:capi-docs: https://documentation.suse.com/suse-edge/3.7/html/edge/
+
+// CI/CD orchestration (representative tooling; any equivalent CI/CD platform can be substituted)
+:cicd-long: GitLab CI/CD
+:cicd: {cicd-long}
+:cicd-website: https://about.gitlab.com/
+
+// Portworx CSI by Everpure
+:px-provider: Everpure
+:px-brand: Portworx® CSI by {px-provider}™
+:px-long: Portworx CSI (PX-CSI) by {px-provider}
+:px: Portworx CSI
+:px-version1: 26.2.0
+:pxo-version1: 26.2.1
+:px-website: https://portworx.com/products/portworx-csi/
+:px-docs: https://docs.portworx.com/portworx-csi
+:px-docs-prepare-fa: {px-docs}/install/prepare/flash-array
+:px-docs-install: {px-docs}/install/install-portworx-csi
+:px-central: https://central.portworx.com/
+
+// Everpure FlashArray
+:pfa-provider: Everpure
+:pfa-brand: {pfa-provider}™ FlashArray™
+:pfa-long: Everpure FlashArray
+:pfa: FlashArray
+:pfa-class: FlashArray//X
+:pfa-website: https://www.everpuredata.com/products/block-file-object-storage.html
+:pfa-docs: https://support.everpuredata.com/p/flasharray
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+// DOCUMENT TITLES AND DESCRIPTIONS
+//   Describe the guide by its purpose, use case, value.
+// -
+:doctitle: {stc-long} with {pfa-long} Storage
+
+:docsubtitle: Resilient, Zero-Touch Storage for Stateful Telco Workloads
+
+:usecase: Telco edge and core storage, zero-touch provisioning, air-gapped compliance
+
+:description: Integrate {stc-long} and {pfa-long} with {px-long} to deliver resilient, zero-touch storage for stateful telco workloads.
+
+:description-social: Resilient, zero-touch storage for {stc-long}
+
+:executive-summary: Integrate {stc-long} with {pfa-long} storage via {px-long} to lower total cost of ownership, enforce consistent governance, and deliver zero-touch, air-gapped persistent storage for stateful telco workloads.
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+// Tasks
+//   Tasks must be one of the supported values described in the
+//   docinfo.xml file.
+// -
+:metatask1: Design
+:metatask2: Implementation
+:metatask3: High Availability
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+// CONTRIBUTORS
+//   Specify information about authors, editors, and other
+//   contributors here.
+// -
+:author1-firstname: Hussein
+:author1-surname: Al-Chami
+:author1-jobtitle: Domain Solution Architect for Telco
+:author1-orgname: SUSE
+:author2-firstname: Gopala
+:author2-surname: Krishnan A
+:author2-jobtitle: Ecosystem Solution Architect
+:author2-orgname: SUSE
+:author3-firstname: Suresh
+:author3-surname: S
+:author3-jobtitle: Ecosystem Solution Architect
+:author3-orgname: SUSE
+:author4-firstname: Naveen
+:author4-surname: Krishnamurthy
+:author4-jobtitle: Principal Product Manager, Kubernetes and Virtualization
+:author4-orgname: {px-provider}
+:author5-firstname: Terry
+:author5-surname: Smith
+:author5-jobtitle: Ecosystem Solution Innovation Director
+:author5-orgname: SUSE
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+// MISCELLANEOUS ATTRIBUTES
+//   Define any additional variables here for use within the document.
+// -
+:sectanchors:
+:icons: font
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

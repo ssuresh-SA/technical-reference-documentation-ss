@@ -1,0 +1,722 @@
+:docinfo:
+include::./common_docinfo_vars.adoc[]
+include::./rc_suse-telco_everpure-flasharray-vars.adoc[]
+[#art-{article-id}]
+
+// = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = =
+// SUSE Technical Reference Documentation
+// Reference Configuration
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+//
+// DOCUMENT ATTRIBUTES AND VARIABLES
+//
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+// 1. Define variables (document attributes) in the vars file.
+// 2. Develop content and reference variables in the adoc file.
+// 3. Update the docinfo.xml file as needed.
+// 4. Update DC file (at a minimum, deactivate DRAFT mode)
+//
+// For further guidance, see
+//   https://github.com/SUSE/technical-reference-documentation/blob/main/common/templates/start/README.md
+// = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = =
+
+
+
+= {doctitle}: {docsubtitle}
+
+
+
+== Introduction
+
+Telecommunications operators are consolidating network functions, OSS/BSS systems, and edge applications onto Kubernetes-based infrastructure with {stc-website}[{stc}], built on {srancher-website}[{srancher}], for centralized multi-cluster management. {stc} enables zero-touch provisioning (ZTP) to fully automate the remote onboarding and lifecycle management of bare-metal edge clusters at scale without requiring on-site technical expertise. The platform automatically generates pre-configured operating system images and interacts out-of-band with server baseboard management controllers (BMCs) to remotely inspect hardware, wipe disks, install the operating system, and declaratively bootstrap Kubernetes clusters.
+
+A growing share of these workloads are stateful, they require persistent, highly available block storage that can be provisioned consistently across distributed sites, many of which are strictly air-gapped for security or regulatory reasons. This document addresses this need by integrating an {pfa-brand} as the persistent storage layer for {stc} downstream clusters.
+
+This integration is made possible by {px-website}[{px-brand}], the Kubernetes Container Storage Interface driver for connecting {pfa-provider} storage platforms to Kubernetes clusters. It supports {pfa} ActiveCluster with block volumes for high availability, which provides synchronous replication between two FlashArrays with zero Recovery Point Objective (RPO) and automatic failover. {px} is provided at no additional cost to {pfa-long} customers.
+
+This reference design captures two complementary implementation patterns observed in production and proof-of-concept engagements:
+
+* *Connected Deployment:* A manual, UI-driven approach designed for single connected downstream clusters and lab staging environments. It relies on the {srancher} UI and standard `kubectl` CLI commands for rapid prototyping, interactive management, and initial validation without external GitOps tooling.
+* *Automated & Air-Gapped GitOps Deployment:* A zero-touch provisioning pattern designed for strictly disconnected, air-gapped telco edge and core sites. It employs a dual-repository GitOps architecture that decouples build-time OS image creation (pre-baking air-gap artifacts with {eib}) from continuous runtime cluster reconciliation and secret injection (using {fleet} and CI/CD pipelines).
+
+[NOTE]
+====
+This reference design does not feature Portworx Enterprise by {px-provider}. Portworx Enterprise is a full-stack, cloud native data management platform for Kubernetes. It includes an implementation of {px} and offers additional features, such as unified storage pooling, replication and disaster recovery, cross-cloud data mobility, and automated multi-tenant controls. Portworx Enterprise requires separate, node-based or pay-as-you-go licensing.
+====
+
+
+=== Scope
+
+This guide covers:
+
+* Integrating {stc} with an {pfa-long}, using {px} as the connector, validated on {pfa-class} class, as the CSI storage back-end for an {rke2} downstream cluster managed by {srancher}.
+* A manual deployment pattern using the {srancher} UI and `kubectl` for connected environments.
+* A strictly air-gapped, GitOps-automated deployment pattern using {eib}, {fleet}, and {cicd} for zero-touch provisioning of telco edge and core sites.
+* Architectural design considerations for host preparation, networking, StorageClass configuration, credential handling, and high availability.
+* Comprehensive validation procedures for both deployment patterns.
+
+
+=== Audience
+
+This guide is intended for infrastructure architects designing the storage layer of a {stc} deployment, platform engineers and SREs who operate {srancher}-managed downstream clusters, storage administrators responsible for {pfa-long}, and DevOps/GitOps engineers who build and maintain air-gapped CI/CD pipelines for telco edge sites.
+
+Readers should be comfortable with:
+
+* Kubernetes administration, including `kubectl` and Helm.
+* Basic {srancher} and {rke2} cluster operations.
+* {pfa-long} administration through the CLI (`pureadmin`) or GUI.
+* Networking fundamentals, including VLANs, jumbo frames, and iSCSI.
+* For the air-gapped pattern: Git-based GitOps workflows, {fleet}, {cicd}, and {eib}.
+
+
+=== Acknowledgments
+
+The authors wish to acknowledge the contributions of the following individuals, whose collaboration informed this document:
+
+* {author4-firstname} {author4-surname}, {author4-jobtitle}, {author4-orgname}
+* {author5-firstname} {author5-surname}, {author5-jobtitle}, {author5-orgname}
+
+
+
+== Business considerations
+
+Persistent storage is a first-class requirement for the stateful workloads now moving onto {stc}, yet it must be delivered without adding operational burden to sites that are often remote, bandwidth-constrained, or completely isolated from the internet. {px} connects {stc} to an existing {pfa-long}, letting telco operators reuse enterprise storage they already trust, while giving Kubernetes-native teams a standard CSI interface and GitOps pipelines for a fully declarative way to roll out storage across the fleet.
+
+
+=== Challenge
+
+Telco operators run latency-sensitive, stateful network functions, 5G Core, RAN components, OSS/BSS systems, and analytics on Kubernetes at both the network edge and in regional or core data centers. These environments create several compounding challenges.
+
+* Persistent storage for Kubernetes must be enterprise-grade (replicated, snapshot-capable, and highly available) yet deployable at scale with little to no manual per-node configuration.
+* A large share of telco sites are strictly air-gapped for security or regulatory reasons, ruling out dependence on public Helm repositories, container registries, or license servers during deployment.
+* Operations teams at edge sites are typically small, so any storage integration that requires manual UI clicks or bespoke per-site configuration does not scale across dozens or hundreds of clusters.
+* Many operators already have significant investment in {pfa-long} storage for other workloads and want to extend that investment to Kubernetes rather than stand up a separate storage platform.
+
+
+=== Value
+
+Integrating {stc} with {pfa-long} via {px} delivers concrete business value across cost, speed, governance, and resiliency:
+
+* *Lower total cost of ownership:* Reusing existing {pfa} investment as the CSI storage back-end is less expensive than building and operating a separate software-defined storage cluster.
+* *Faster time to deploy:* Baked node images plus {fleet}'s declarative rollout eliminate manual, per-site configuration, so new downstream clusters boot ready to serve storage.
+* *Consistent, centrally governed StorageClasses* across the entire {srancher} fleet, reducing configuration drift between sites.
+* *Reduced attack surface and compliance risk:* The strictly air-gapped pattern removes any dependency on a public Helm repository, container registry, or Portworx license/phone-home server.
+* *Resiliency delegated appropriately:* FlashArray-side redundancy (RAID and erasure coding on the array) plus Portworx's Autopilot capacity automation combines array-grade durability with Kubernetes-native orchestration.
+
+
+=== Use cases
+
+==== Stateful telco network functions at regional edge and core sites
+
+*Business challenge:* 5G and other telco network functions increasingly require persistent volumes for subscriber data, message queues, and logging or analytics stores. Historically, deploying enterprise-grade persistent storage at every regional or edge site has been slow and inconsistent, each site tends to accumulate its own storage configuration, making the fleet harder to govern and support as it grows.
+
+*How the solution addresses it:* {srancher} is the layer that makes this consistent and manageable at fleet scale, it centrally provisions and governs every {rke2} downstream cluster, so a storage policy defined once applies the same way at every regional and edge site, with no per-site rework and no drift for operations teams to chase down later. Within each of those clusters, {px}, backed by an {pfa-long}, provides a standard Kubernetes StorageClass (`portworx-csi-sc`) that any CNF can consume through an ordinary PersistentVolumeClaim, while the FlashArray itself handles data redundancy. The result is that telco network functions get enterprise-grade persistent storage everywhere they run, and SUSE is what keeps that storage consistent, supportable, and centrally governed as the fleet scales.
+
+
+==== Zero-touch provisioning of air-gapped telco clusters
+
+*Business challenge:* Deploying downstream Kubernetes clusters across strictly air-gapped telco edge and core sites requires zero manual UI intervention and complete independence from external container registries or public Helm repositories, while still seamlessly integrating with the site's existing {pfa-class} storage infrastructure.
+
+*How the solution addresses it:* {eib} pre-bakes the Portworx Operator, {px} driver, and all required host OS configurations directly into an immutable node boot image. Upon node initialization, {fleet} and {cicd} automatically reconcile the StorageCluster CR and default StorageClass, while dynamically injecting FlashArray API credentials out-of-band. This delivers a fully automated, zero-touch storage deployment with complete air-gap compliance and zero secrets committed to version control.
+
+
+
+== Architecture
+
+The solution integrates {stc} with {pfa-long} storage to deliver unified, Kubernetes cluster lifecycle management at scale with mission-critical, efficient, and resilient storage.
+
+// Uncomment and update (file name, title, and alt-text) once the
+// architecture diagram asset is available in the media directory.
+// This diagram file is a dependency of this document and is not
+// provided within the scope of this change; see the accompanying
+// validation report.
+//image::suse-telco_everpure-flasharray_architecture-diagram.png[title="SUSE Telco Cloud with Everpure FlashArray Architecture", SUSE Telco Cloud with Everpure FlashArray Architecture, scaledwidth="90%", align="center"]
+
+As illustrated, this solution is composed of {stc} components and {pfa-provider} components, described below.
+
+
+=== {stc}
+
+{stc-website}[{stc}] is the telecom-optimized, cloud native computing platform that enables telecom operators and telecom network vendors to accelerate innovation and the modernization of their networks.
+
+{stc} features the following components:
+
+* {srancher-docs}[{srancher}] -- Provides centralized multi-cluster management for the fleet of downstream telco clusters. In the air-gapped pattern, it hosts {fleet} as the GitOps Continuous Delivery engine.
+* {rke2-docs}[{rke2}] -- The security-hardened, CNCF-certified Kubernetes distribution deployed on each downstream cluster. In air-gapped configurations, {rke2}'s local auto-deploy directory (`/var/lib/rancher/rke2/server/manifests`) is leveraged to apply staged manifests, such as the Portworx Operator, directly from local disk at first boot without external network dependencies.
+* {slmicro-website}[{slmicro}] -- The immutable, minimal Linux operating system host for {rke2} and containerized workloads. For air-gapped environments, its RAW disk image is customized completely offline using {eib}.
+* {eib-docs}[{eib-long} ({eib})] -- Pre-bakes container images, static Portworx Operator manifests, and OS-level configuration (multipath, iSCSI) directly into the {slmicro} RAW disk image, delivering fully offline-ready boot artifacts.
+* {capi-docs}[{metallb} / {capi}] -- Manages declarative bare-metal node provisioning and configures per-node network topologies (via NMState) across both management and dedicated storage VLANs.
+* {fleet-docs}[{fleet}] -- The GitOps engine responsible for continuous, declarative cluster state reconciliation. Once activated via a declarative storage enablement flag in the Cluster GitOps Repository, {fleet} applies and manages the StorageCluster Custom Resource and default StorageClass across downstream clusters.
+* {eve-docs}[{eve}] with KubeVirt -- Lightweight virtualization to enable deployment and management of both virtualized and containerized applications.
+* CI/CD pipeline orchestration (such as {cicd-website}[{cicd}]) -- Drives the end-to-end air-gapped automation workflow, orchestrating the Node Image Build Pipeline, the Automated Artifact Promotion Workflow (synchronizing OS image versions to GitOps value files), and the Out-of-Band Credential Injection Pipeline for FlashArray REST API tokens without committing secrets to version control.
+
+
+=== {pfa-long} Storage
+
+{pfa-long} delivers mission-critical performance with the efficiency and resilience needed by modern, telco workloads.
+
+* {pfa-website}[{pfa-class}] -- The validated all-flash SAN back-end, presenting iSCSI block storage across four target-portal virtual interfaces (VIFs) on a dedicated storage VLAN.
+* {px-docs}[{px-brand} (Portworx Operator + PX-CSI driver)] -- The Container Storage Interface (CSI) integrates the {pfa-class} with Kubernetes and orchestrates volume lifecycle operations on the {pfa-long}.
+
+
+
+== Design considerations
+
+This reference design supports two deployment topologies, a manually operated {srancher} UI pattern for connected sites, and a fully automated GitOps pattern for strictly air-gapped edge and core sites. The design considerations below apply to both patterns unless a difference is called out explicitly.
+
+
+=== Host and cluster sizing
+
+Every worker node that will run the {px} driver must present `/etc/multipath.conf` with Portworx's internal `pxd` devices blacklisted, to prevent multipath from claiming Portworx's own virtual devices and causing node startup failures.
+
+Required host OS packages: The base {slmicro} OS image must include the following storage utility packages:
+
+* `open-iscsi`
+* `multipath-tools`
+* `kpartx` (part of multipath-tools)
+* `util-linux`
+
+Control plane and worker quorum: Because this design utilizes an in-cluster Key-Value Database (`kvdb.internal: true`), the cluster must be sized with an odd number of worker nodes (typically 3 or 5 nodes) to maintain KVDB quorum and prevent split-brain conditions during node maintenance or network partitioning.
+
+
+=== Networking and iSCSI SAN design
+
+The network architecture separates control plane management from high-throughput iSCSI data traffic to guarantee deterministic storage performance:
+
+.Network topology
+[cols="1,2", options="header"]
+|===
+|Network |Characteristics
+
+|Management/Control VLAN
+|MTU 1500, L3 routed, port 443 (HTTPS)
+
+|Dedicated iSCSI Storage VLAN
+|MTU 9000, L2 local, port 3260 (TCP)
+|===
+
+* *Network reachability*: Worker nodes require Layer 3 reachability to the {pfa-long} management endpoint over HTTPS (port 443), and Layer 2/3 reachability to the FlashArray iSCSI target portals over TCP (port 3260).
+* *Target portal redundancy*: The FlashArray should present a dedicated storage subnet containing one Virtual Interface (VIF) per controller port (four VIFs total across dual controllers) to deliver path redundancy and load distribution across target portals.
+* *Jumbo frames (MTU 9000)*: End-to-end Jumbo Frame support (MTU 9000) must be enabled across the entire storage data path, including FlashArray target interfaces, physical switch trunk ports, and host storage VLAN/NIC child interfaces.
+* *L2-local storage isolation*: The storage VLAN should remain strictly L2-local with no default gateway, guaranteeing that storage traffic cannot be routed off-subnet or experience Layer 3 latency penalties.
+* *Management and data traffic isolation*: Node management, cluster control-plane, and general application traffic remain on a separate VLAN configured at standard MTU 1500 with default gateway and DNS assignments.
+* *iSCSI target CIDR scoping*: The allowed iSCSI portal CIDR parameter (`PURE_ISCSI_ALLOWED_CIDRS` in manual deployments; `iscsiAllowedCidrs` in GitOps manifests) must be explicitly scoped to match the storage portal subnet. Under-scoping or omitting this parameter will cause iSCSI target discovery and login rejections.
+
+
+=== Storage back-end and StorageClass design
+
+Dynamic volume provisioning is governed by a default StorageClass configured specifically for array-offloaded block storage:
+
+* *Provisioner*: `pxd.portworx.com`
+* *Backend* (`backend: pure_block`): Directs {px} to dynamically provision native FlashArray Direct Access block volumes over iSCSI.
+* *I/O profile* (`io_profile: auto`): Allows Portworx to dynamically adjust I/O parameters based on detected workload characteristics.
+* *Replication Factor* (`repl: "1"`): Offloads data redundancy entirely to the FlashArray (see <<High availability and disaster recovery>> below).
+* *Volume lifecycle and expansion*: Configured with `allowVolumeExpansion: true` and `reclaimPolicy: Delete` for standard containerized applications and telco CNFs. For persistent data stores requiring preservation across claim deletions, `reclaimPolicy` should be updated to `Retain`.
+
+Consult the {px-docs}[Portworx CSI documentation] for {pfa} sizing recommendations and the current back-end parameter reference before finalizing StorageClass definitions for production.
+
+
+=== Access control and credentials management
+
+Authentication between the Kubernetes cluster and the {pfa-long} enforces least-privilege access:
+
+* *Least-privilege role assignment*: A dedicated service account with the `storage_admin` role must be created on the FlashArray. This role grants all necessary permissions for {px} to manage volumes, host objects, and iSCSI connections without requiring full `array_admin` privileges.
+* *Kubernetes secret structure*: Array management endpoints, the REST API token, and the storage VLAN ID are packaged into a single Kubernetes Secret (`px-pure-secret`) formatted as a `pure.json` payload inside the `portworx` namespace.
+* *Pattern-specific secret delivery*:
+** *Connected & Interactive Pattern*: Created directly using `kubectl create secret` or applied through the {srancher} dashboard.
+** *Air-Gapped GitOps Pattern*: Generated dynamically by an Out-of-Band Credential Injection Pipeline using masked CI/CD environment variables, ensuring raw API tokens are never checked into version control.
+
+
+=== High availability and disaster recovery
+
+Storage resiliency is achieved by combining array-level data protection with host-level path redundancy:
+
+* *Capacity automation*: Autopilot automates capacity management and volume expansion.
+* *Array-level data protection* (`repl: "1"`): Setting the StorageClass replication factor to `1` is a deliberate architectural choice. Because the {pfa-long} provides hardware-level RAID and erasure coding, duplicating data at the software layer would consume double the capacity without providing additional fault tolerance.
+* *Multipath network resiliency*: Path redundancy across the storage fabric is delivered by pairing the four iSCSI target portal VIFs (distributed across dual FlashArray controllers) with the host OS _multipathd_ daemon running on each worker node.
+
+
+=== Air-gapped and licensing considerations
+
+For strictly air-gapped deployments, the architecture completely eliminates runtime dependencies on public internet registries or cloud licensing portals:
+
+* *Pre-baked image artifacts*: All container images (Portworx Operator, {px} driver, and required CSI sidecars) are embedded directly into the immutable host OS disk image using {eib}, removing the need for runtime image pulls from external registries.
+* *Local auto-deploy manifests*: Static operator manifests are staged directly into the {rke2} auto-deploy directory (`/var/lib/rancher/rke2/server/manifests`), allowing {rke2} to initialize the Portworx Operator from local disk upon initial boot.
+* *Array-entitled licensing*: Annotating the StorageCluster with `portworx.io/misc-args: "--oem px-csi"` activates FlashArray array-entitled licensing, removing phone-home or external license-server requirements.
+* *Offline preflight configuration*: The annotation `portworx.io/preflight-check: "skip"` bypasses external connectivity checks that would otherwise fail in disconnected environments.
+
+
+=== Additional considerations
+
+While outside the primary scope of this reference design, the following enterprise capabilities can be incorporated in subsequent operational phases:
+
+* *Shared file storage*: Integrating NFS/file-based storage (such as Everpure FlashBlade) alongside the block-only iSCSI architecture documented here.
+* *Cross-site disaster recovery*: Extending storage resiliency beyond local array redundancy using synchronous array-to-array replication (for example, {pfa-long} ActiveCluster synchronous replication).
+* *Data-at-rest encryption*: Enforcing compliance-driven encryption for sensitive workloads via Portworx or native FlashArray volume encryption, such as with FlashArray Realms and Pods.
+* *Secure multi-tenancy*: Partitioning array resources and isolating storage volumes between distinct business units or tenant workloads using FlashArray Realms and Pods.
+
+
+
+== Deployment overview
+
+This section provides practical, step-by-step guidance for deploying the solution's reference architecture. The deployment follows a bottom-up, layered approach beginning with physical storage array preparation and progressing through host OS provisioning, Kubernetes infrastructure initialization, and storage cluster reconciliation.
+
+.Layered deployment stack
+[cols="1", options="header"]
+|===
+|Layer
+
+|Layer 4: Storage Cluster Reconciliation (StorageCluster CR & StorageClass)
+|Layer 3: Storage Operator & Driver Deployment
+|Layer 2: Host OS & Network Provisioning
+|Layer 1: Storage Infrastructure (Everpure FlashArray SAN & Access)
+|===
+
+For each operational layer, the interactive/manual pattern is presented first, followed by the corresponding workflow for the automated, air-gapped GitOps pattern where execution differs.
+
+
+=== Deploying layer 1: Storage infrastructure preparation (Everpure FlashArray)
+
+Before configuring the Kubernetes cluster, prepare storage portals and access credentials on the {pfa-long}.
+
+. *Create least-privilege service account*: Create a dedicated user account assigned the `storage_admin` role and generate its REST API token via the Purity CLI:
++
+[source, console]
+----
+pureadmin create --role storage_admin sample-downstream-px
+pureadmin create --api-token sample-downstream-px
+----
+
+. *Provision storage subnet and target portals*: Configure a dedicated Layer 2 storage subnet with Jumbo Frames (MTU 9000) on the designated storage VLAN. Assign four target-portal Virtual Interfaces (VIFs) across both FlashArray controllers to guarantee multipath network redundancy.
+
+
+=== Deploying layer 2: Host OS and network provisioning
+
+{px} utilizes host-level block devices. To prevent Linux device mapper conflicts, host multipath daemons must explicitly blacklist Portworx internal virtual devices (`pxd`) on every worker node prior to storage driver initialization.
+
+==== Interactive, manual approach in connected environments
+
+In interactive or connected single-cluster environments, host drivers are configured post-installation using SSH or the {srancher} Node Shell:
+
+. Append the `pxd` blacklist configuration to `/etc/multipath.conf` on each worker node:
++
+[source, console]
+----
+cat << 'EOF' | sudo tee -a /etc/multipath.conf
+defaults {
+  user_friendly_names no
+  polling_interval 10
+}
+blacklist {
+  devnode "^pxd[0-9]*"
+}
+EOF
+----
+
+. Restart the multipathd service to apply the configuration:
++
+[source, console]
+----
+sudo systemctl restart multipathd
+----
+
+==== Automated, GitOps approach in air-gapped environments
+
+In strictly air-gapped environments, all host OS drivers, kernel configurations, and operator binaries are pre-baked directly into the immutable {slmicro} RAW image using {eib}, eliminating the need for post-boot SSH access:
+
+. *Pre-load container artifacts*: Embed the Portworx Operator, {px} driver, and required CSI sidecar images into the _Node Image Factory Repository_ within the {eib} profile definition (`embeddedArtifactRegistry.images`):
++
+[source, yaml]
+----
+embeddedArtifactRegistry:
+  images:
+    - docker.io/portworx/px-operator:{pxo-version1}
+    - portworx/px-pure-csi-driver:{px-version1}
+    # + px-pure-csi-attacher, autopilot, registry.k8s.io/sig-storage sidecars
+----
+
+. *Stage static operator manifests*: Place the static Portworx Operator manifest into the {eib} filesystem (`eib/os-files/var/lib/rancher/rke2/server/manifests/portworx-operator.yaml`). Upon node boot, {rke2} automatically deploys the operator from local disk without outbound network calls.
+
+. *Bake OS multipath and iSCSI driver settings*: Include the pre-configured `/etc/multipath.conf` file (with `pxd` blacklisted) under `eib/os-files/etc/multipath.conf` and enable `multipathd` and `iscsid` under `systemd.enable` in the {eib} configuration.
+
+. *Define declarative dual-VLAN networking*: Configure dual-VLAN NMState profiles in the NMState Secret Template (`networkdata.yaml.tmpl`), assigning MTU 1500 for management/control traffic and MTU 9000 (with no default route) for the storage VLAN. Reference this template under both `preprovisioningNetworkDataName` and `spec.networkData` in the BareMetalHost Resource Templates so {capi} applies network interfaces consistently during inspection and OS installation.
+
+. *Execute OS build and promotion*: Trigger the Node Image Build Pipeline on a privileged build runner. Upon successful image creation, the Automated Artifact Promotion Workflow automatically updates the image URL and checksum references in the Cluster GitOps Repository's `values.yaml` configuration.
+
+
+=== Deploying layer 3: Storage operator and driver deployment
+
+Once the underlying node operating system and storage networking are established, the Portworx Operator and CSI driver components are deployed to the cluster.
+
+In connected environments, create the `portworx` namespace in the {srancher} UI (_Projects/Namespaces_ -> _Create Namespace_), then deploy the operator via either of the following options.
+
+Option A: {srancher} UI
+
+. In the {srancher} UI, navigate to _Apps_ -> _Repositories_, click _Create_, and add the Portworx Helm repository (name: `portworx`; target: `http`; index URL: `https://charts.portworx.io`).
+. Go to _Apps_ -> _Charts_, search for `Portworx`, and click _Install_.
+. Select the `portworx` namespace.
+. Uncheck *Create StorageCluster* (`storageCluster.create: false`) so the custom `StorageCluster` manifest can be managed independently.
+. Complete the installation.
+
+Option B: Command line
+
+Apply the official operator manifest directly via `kubectl`:
+
+[source, console]
+----
+kubectl apply -f https://install.portworx.com/{px-version1}?comp=portworx
+----
+
+The operator is never installed interactively in an air-gapped GitOps pattern, nor fetched from external repositories. Because all operator container images are pre-baked into the node disk image and the static operator manifest is staged directly into {rke2}'s local auto-deploy directory (`/var/lib/rancher/rke2/server/manifests/portworx-operator.yaml`), {rke2} automatically initializes the Portworx Operator at initial boot. This completely eliminates external dependencies on public Helm repositories or the {srancher} Marketplace.
+
+
+=== Deploying layer 4: Storage cluster reconciliation and credential injection
+
+==== Defining the custom resources
+
+The storage cluster data-plane is configured using a custom `StorageCluster` resource and a default `StorageClass`.
+
+Deploy the custom StorageCluster CRD (via the {srancher} UI's _Import YAML_ button, or `kubectl apply`):
+
+[source, yaml]
+----
+apiVersion: core.libopenstorage.org/v1
+kind: StorageCluster
+metadata:
+  name: sample-downstream-px
+  namespace: portworx
+  annotations:
+    portworx.io/misc-args: "--oem px-csi"
+    portworx.io/is-csi: "true"
+spec:
+  image: portworx/px-pure-csi-driver:{px-version1}
+  imagePullPolicy: IfNotPresent
+  secretsProvider: k8s
+  csi:
+    enabled: true
+    installSnapshotController: true
+  kvdb:
+    internal: true
+  env:
+    - name: PURE_FLASHARRAY_SAN_TYPE
+      value: "ISCSI"
+    - name: PURE_ISCSI_ALLOWED_CIDRS
+      value: "<range of FlashArray iSCSI target-portal subnets>"
+  autopilot:
+    enabled: true
+----
+
+Create the default StorageClass:
+
+[source, yaml]
+----
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: portworx-csi-sc
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "true"
+provisioner: pxd.portworx.com
+parameters:
+  backend: pure_block
+  io_profile: auto
+  repl: "1"
+reclaimPolicy: Delete
+allowVolumeExpansion: true
+volumeBindingMode: Immediate
+----
+
+==== Reconciling cluster storage resources
+
+* *Interactive/Manual pattern*: The `StorageCluster` and `StorageClass` YAML definitions are applied directly using the {srancher} UI (_Import YAML_) or via `kubectl apply -f`.
+* *Automated air-gapped pattern*: Storage resources are managed declaratively. The `StorageCluster` manifest includes the offline preflight annotation (`portworx.io/preflight-check: "skip"`) and scopes `iscsiAllowedCidrs` strictly to the cluster's dedicated storage portal subnet. When the *declarative storage enablement flag* is enabled in the Cluster GitOps Repository, {fleet} automatically reconciles a companion namespace manifest (creating `namespace: portworx`), the `StorageCluster` CR, and the default `StorageClass` onto the target cluster.
+
+==== Injecting FlashArray storage credentials
+
+To establish secure communication between {px} and the FlashArray REST API, storage access credentials must be supplied in a Kubernetes Secret (`px-pure-secret`) formatted as a `pure.json` payload inside the `portworx` namespace.
+
+*Interactive/Manual pattern*: Create the secret directly using `kubectl`:
+
+[source, console]
+----
+kubectl create secret generic px-pure-secret -n portworx \
+  --from-literal=pure.json='{
+    "FlashArrays": [
+      {
+        "MgmtEndPoint": "<FlashArray management IP>",
+        "APIToken": "<storage_admin API token>",
+        "VLAN": "<storage VLAN ID>"
+      }
+    ]
+  }'
+----
+
+*Automated air-gapped pattern*: To ensure raw credentials are never committed to version control, sensitive array endpoints, API tokens, and VLAN IDs are held as masked environment variables within the CI/CD platform. The Out-of-Band Credential Injection Pipeline executes the following steps:
+
+* Fetches the target downstream cluster's `kubeconfig` secret from the management cluster via {capi}.
+* Renders the local Secret Template using the masked CI/CD pipeline variables.
+* Applies `px-pure-secret` directly into the `portworx` namespace on the downstream cluster via the CAPI API connection, completing storage integration with zero manual intervention.
+
+
+=== Automated air-gapped rollout pattern: Decoupled build and GitOps orchestration
+
+In disconnected or air-gapped environments where Kubernetes nodes lack outbound internet egress, deploying complex operators like {px} requires decoupling OS-level image creation from runtime cluster reconciliation. This design adopts a "dual-repository air-gap pattern" that separates concerns between immutable node image generation and declarative cluster configuration.
+
+==== Repository architecture and separation of concerns
+
+* *Node Image Factory Repository*: Manages the build-time definitions for the underlying operating system (for example, {slmicro}) using {eib}. This repository is responsible for pre-pulling and embedding container images (Portworx Operator, CSI drivers, sidecars) and staging static OS-level configurations (such as iSCSI initiator settings, multipath definitions, and operator CRDs) directly into the node image filesystem.
+* *Cluster GitOps Repository*: Holds the declarative Kubernetes manifests (StorageCluster CR, default StorageClasses, and namespace definitions), NMState network configurations, and secret templates managed by {fleet} for continuous cluster state reconciliation.
+
+==== End-to-end automated provisioning workflow
+
+. *Immutable OS image baking*: A commit or release trigger in the Node Image Factory Repository initiates the build pipeline, generating an air-gap-ready RAW OS disk image containing all required Portworx container images and static manifests pre-staged in the {rke2} auto-deploy directory.
+. *Automated artifact promotion*: Upon successful completion of the OS image build, an automated pipeline step updates the target image URL and checksum in the Cluster GitOps Repository's `values.yaml` configuration, keeping OS artifact references synchronized across repositories without manual editing.
+. *Declarative storage enablement (GitOps)*: Setting the storage enablement flag (`portworx.enabled: true`) in the GitOps repository prompts {fleet} to automatically reconcile the `portworx` namespace, `StorageCluster` CR, and default `StorageClass` onto the target cluster. Because the operator binary and container images were pre-baked during step 1, reconciliation occurs completely offline without external image pulls.
+. *Out-of-band secret injection*: To maintain strict security boundaries and prevent storing sensitive credentials in version control, a dedicated pipeline job fetches the cluster access credentials and injects the storage array API token (`px-pure-secret`) directly into the target cluster.
+
+This decoupled architecture achieves zero-touch storage provisioning on air-gapped bare-metal nodes while preserving strict RBAC boundaries, immutability, and full GitOps traceability.
+
+
+
+== Validation
+
+Deployment verification is conducted across three sequential stages: verifying storage component health, confirming Layer 2/3 iSCSI target portal reachability, and executing an end-to-end functional read/write smoke test against a provisioned `PersistentVolumeClaim`.
+
+
+=== Component health verification
+
+Inspect the status of the `StorageCluster` Custom Resource and CSI driver pods to ensure the control plane and node daemons are fully operational:
+
+[source, console]
+----
+# Check the Portworx StorageCluster
+kubectl get storagecluster -n portworx
+
+# Check CSI controller and node plugin pods
+kubectl get pods -n portworx -l 'app.kubernetes.io/component in (controller-plugin, node-plugin)' -o wide
+----
+
+*Expected outcome*: The `StorageCluster` status reports a `Running` or `Online` phase. Every node-plugin DaemonSet pod reaches a `1/1 Running` state across all target worker nodes (in a 3-node bare-metal cluster, expect 3 controller-plugin/node-plugin pods matching the node count).
+
+
+=== iSCSI target portal reachability verification
+
+In air-gapped or restricted network environments, verify TCP port 3260 socket connectivity across all four FlashArray target portals directly from within a node plugin container:
+
+[source, console]
+----
+NODE_POD=$(kubectl get pods -n portworx -l app.kubernetes.io/component=node-plugin -o wide \
+  | grep <cluster-name-prefix> | head -n1 | awk '{print $1}')
+
+kubectl exec -n portworx "$NODE_POD" -c node-plugin -- bash -c '
+PORTALS=("<FlashArray iSCSI portal IPs>")
+for ip in "${PORTALS[@]}"; do
+  (timeout 2 bash -c "cat < /dev/null > /dev/tcp/$ip/3260") 2>/dev/null \
+    && echo "$ip:3260 -> OPEN" || echo "$ip:3260 -> REFUSED/CLOSED"
+done'
+----
+
+*Expected outcome*: All target portal IP addresses report `:3260 -> OPEN`.
+
+
+=== Functional read/write smoke test
+
+Deploy a test `PersistentVolumeClaim` using the `portworx-csi-sc` StorageClass and attach it to a temporary workload pod to validate dynamic LUN allocation, volume mounting, and block write/read operations:
+
+[source, yaml]
+----
+cat <<EOF | kubectl apply -f -
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: px-storage-test-pvc
+  namespace: portworx
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: portworx-csi-sc
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: px-storage-test-pod
+  namespace: portworx
+spec:
+  containers:
+    - name: storage-test-container
+      image: registry.k8s.io/busybox:1.36 # or a version available in a private registry
+      command: ["sh", "-c", "echo 'Portworx CSI Storage Validation Successful' > /mnt/storage/status.txt && sleep 300"]
+      volumeMounts:
+        - mountPath: "/mnt/storage"
+          name: px-volume
+  volumes:
+    - name: px-volume
+      persistentVolumeClaim:
+        claimName: px-storage-test-pvc
+EOF
+----
+
+Confirm volume binding and verify that the test string was written to the underlying FlashArray block volume:
+
+[source, console]
+----
+kubectl get pvc px-storage-test-pvc -n portworx
+kubectl get pod px-storage-test-pod -n portworx
+kubectl exec px-storage-test-pod -n portworx -- cat /mnt/storage/status.txt
+----
+
+*Expected outcome*: The PVC status reports `Bound`, the pod status reports `Running`, and the `cat` command returns "Portworx CSI Storage Validation Successful".
+
+Once validation is complete, clean up the test resources:
+
+[source, console]
+----
+kubectl delete pod px-storage-test-pod pvc px-storage-test-pvc -n portworx
+----
+
+
+
+== Summary
+
+This Reference Configuration demonstrates how to integrate {stc} with {pfa-long} using {px} as the enabling connector to deliver a high-performance, persistent block storage layer for downstream Kubernetes clusters. It establishes the technical rationale for leveraging existing enterprise {pfa} investments as cloud-native block storage, presents a validated stack built on {srancher}, {rke2}, and {slmicro}, and provides architectural and deployment guidance across two operational patterns: an interactive, UI-driven pattern for connected environments, and an automated, zero-touch GitOps pattern utilizing {eib}, {fleet}, and CI/CD pipelines for strictly air-gapped telco edge and core sites.
+
+Suggested next steps for readers continuing their journey with this solution:
+
+* Review the {px-docs}[Portworx CSI documentation] for the full FlashArray back-end parameter reference, including FlashArray file (NFS) volumes and encryption options not covered in this reference design.
+* Review the {eib-docs}[SUSE Edge documentation for Edge Image Builder] to adapt the air-gapped image-baking workflow to additional node roles or software.
+* Review the {fleet-docs}[SUSE Rancher Fleet documentation] to extend the two-repository GitOps model to additional cluster-wide configuration beyond storage.
+* Engage {pfa-provider} and SUSE to validate sizing and network design for a specific FlashArray model and telco site topology.
+
+
+
+== Frequently Asked Questions (FAQs)
+
+. *Why set the StorageClass replication factor (`repl`) to "1" instead of a higher value?*
++
+--
+Because the {pfa-long} already protects data with its own RAID and erasure-coding schemes, duplicating that redundancy a second time at the Portworx layer would consume additional array capacity without a corresponding resiliency benefit. A `repl` of "1" delegates data redundancy to the array and lets Portworx focus on CSI orchestration, scheduling, and lifecycle management.
+--
+
+. *Can this design be used with a different FlashArray model, or only the {pfa-class} class?*
++
+--
+The design was validated on an {pfa-class} class. Other FlashArray//X and //C models running a supported Purity//FA release are expected to work with little or no modification, since the integration relies on standard iSCSI and the Portworx FlashArray REST API rather than model-specific features. Confirm compatibility against {px-provider}'s and Portworx's current support matrices before deploying on a different model.
+--
+
+. *Why does the air-gapped pattern bake container images into the node OS image instead of using a private registry?*
++
+--
+In the environments this pattern targets, the Portworx operator image lives in a private registry and no public OCI Helm chart is available, and the site itself may have no live network path to any registry at all. Embedding the operator, CSI driver, and sidecar images directly into the {slmicro} RAW image via {eib} means every node boots fully offline-ready, with no image pull required at deployment time.
+--
+
+. *What is the difference between `PURE_ISCSI_ALLOWED_CIDRS` and `iscsiAllowedCidrs`?*
++
+--
+They configure the same safeguard, restricting which iSCSI target-portal subnets {px} is allowed to use, but through different mechanisms in the two patterns documented here. `PURE_ISCSI_ALLOWED_CIDRS` is set as an environment variable on the manually applied StorageCluster spec, while `iscsiAllowedCidrs` is a field set directly on the StorageCluster CR that {fleet} applies declaratively in the GitOps pattern. Both must be scoped to the FlashArray's actual iSCSI target-portal subnet(s), or iSCSI sessions will be rejected.
+--
+
+. *Are FlashArray credentials ever stored in Git in the air-gapped GitOps pattern?*
++
+--
+No. The FlashArray management endpoint, API token, and storage VLAN are held as masked variables in the CI/CD platform. A pipeline job renders those values into the `px-pure-secret` Kubernetes Secret only at apply time, and applies it directly to the downstream cluster. The rendered secret and the raw credential values are never committed to either Git repository.
+--
+
+. *Does this reference design require a separate Portworx license?*
++
+--
+No. The StorageCluster annotation `portworx.io/misc-args: "--oem px-csi"` enables FlashArray array-entitled licensing, which does not require a separate Portworx Enterprise license or a live connection to a Portworx license server, an important property for the strictly air-gapped deployment pattern.
+--
+
+
+
+== References
+
+* {px-docs}[Portworx CSI Documentation]
+* {px-docs-prepare-fa}[Use FlashArray as backend storage -- Portworx CSI]
+* {px-docs-install}[Install Portworx CSI]
+* {eib-docs}[Edge Image Builder -- SUSE Edge Documentation]
+* {fleet-docs}[SUSE Rancher Fleet -- SUSE Edge Documentation]
+* {stc-docs}[SUSE Telco Cloud -- SUSE Edge Documentation]
+* {pfa-docs}[{pfa-long} Documentation]
+
+
+
+== Glossary
+
+The following key terms are used in this document.
+
+Air-gapped::
+A network or environment with no live connectivity to the public internet or to external registries, repositories, or license servers.
+
+Autopilot::
+A Portworx component that automates storage capacity management, such as growing a pool when it approaches a configured capacity threshold.
+
+CSI (Container Storage Interface)::
+A standard Kubernetes API that lets storage vendors provide storage drivers (CSI drivers) without changing Kubernetes core code.
+
+EIB (Edge Image Builder)::
+A SUSE Edge tool that bakes a customized, ready-to-boot {slmicro} disk image, embedding container images, manifests, and OS configuration for offline deployment.
+
+Fleet::
+{srancher}'s built-in GitOps / Continuous Delivery engine, used to declaratively reconcile Kubernetes manifests from Git repositories onto one or many managed clusters.
+
+GitOps::
+An operating model in which the desired state of infrastructure and applications is declared in a Git repository, and an automated controller reconciles the live environment to match it.
+
+iSCSI::
+Internet Small Computer Systems Interface, a protocol for carrying SCSI block-storage commands over a TCP/IP network; used here to connect Kubernetes worker nodes to the FlashArray.
+
+KVDB::
+Key-value database. Portworx uses an internal KVDB (`kvdb.internal: true` in this design) to store cluster metadata.
+
+Metal3 / Cluster API (CAPI)::
+Kubernetes-native APIs and controllers for declaratively provisioning bare-metal (Metal3) and other infrastructure as Kubernetes clusters.
+
+Multipath (multipath-tools)::
+Linux subsystem and package that manages multiple I/O paths to the same block device; must be configured to exclude (blacklist) Portworx's internal `pxd` devices.
+
+PVC (PersistentVolumeClaim)::
+A Kubernetes object representing a request for storage by a user or application, fulfilled by a StorageClass and its provisioner.
+
+Purity//FA::
+The operating software running on an {pfa-long}.
+
+PX-CSI::
+Portworx's CSI driver, which orchestrates volume provisioning and lifecycle management against an {pfa-long} or FlashBlade back-end.
+
+StorageClass::
+A Kubernetes object that defines a class of storage (provisioner and parameters) that PersistentVolumeClaims can request by name.
+
+VIF (Virtual Interface)::
+A virtual network interface on a FlashArray controller port, used here to present redundant iSCSI target portals.
+
+ZTP (Zero-Touch Provisioning)::
+A provisioning model in which new infrastructure (here, telco downstream cluster nodes) is brought into service automatically, with no manual configuration at the site.
+
+
+
+// = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = =
+// Do not modify below this break.
+// = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = =
+
+++++
+<?pdfpagebreak?>
+++++
+
+
+:leveloffset: 0
+
+== Legal notice
+include::common_trd_legal_notice.adoc[]
+
+++++
+<?pdfpagebreak?>
+++++
+
+
+:leveloffset: 0
+include::common_gfdl1.2_i.adoc[]
+
+//end
