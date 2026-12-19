@@ -28,11 +28,15 @@ include::./rc_suse-telco_everpure-flasharray-vars.adoc[]
 
 == Introduction
 
-Telecommunications operators are consolidating network functions, OSS/BSS systems, and edge applications onto Kubernetes-based infrastructure with {stc-website}[{stc}], built on {srancher-website}[{srancher}], for centralized multi-cluster management. {stc} enables zero-touch provisioning (ZTP) to fully automate the remote onboarding and lifecycle management of bare-metal edge clusters at scale without requiring on-site technical expertise. The platform automatically generates pre-configured operating system images and interacts out-of-band with server baseboard management controllers (BMCs) to remotely inspect hardware, wipe disks, install the operating system, and declaratively bootstrap Kubernetes clusters.
+Telecommunications operators are consolidating network functions, OSS/BSS systems, and edge applications onto Kubernetes-based infrastructure with {stc-website}[{stc}], built on {srancher-website}[{srancher}], for centralized multi-cluster management.
+{stc} enables zero-touch provisioning (ZTP) to fully automate the remote onboarding and lifecycle management of bare-metal edge clusters at scale without requiring on-site technical expertise. The platform automatically generates pre-configured operating system images and interacts out-of-band with server baseboard management controllers (BMCs) to remotely inspect hardware, wipe disks, install the operating system, and declaratively bootstrap Kubernetes clusters.
 
-A growing share of these workloads are stateful, they require persistent, highly available block storage that can be provisioned consistently across distributed sites, many of which are strictly air-gapped for security or regulatory reasons. This document addresses this need by integrating an {pfa-brand} as the persistent storage layer for {stc} downstream clusters.
+A growing share of these workloads are stateful, they require persistent, highly available block storage that can be provisioned consistently across distributed sites, many of which are strictly air-gapped for security or regulatory reasons.
+This document addresses this need by integrating an {pfa-brand} as the persistent storage layer for {stc} downstream clusters.
 
-This integration is made possible by {px-website}[{px-brand}], the Kubernetes Container Storage Interface driver for connecting {pfa-provider} storage platforms to Kubernetes clusters. It supports {pfa} ActiveCluster with block volumes for high availability, which provides synchronous replication between two FlashArrays with zero Recovery Point Objective (RPO) and automatic failover. {px} is provided at no additional cost to {pfa-long} customers.
+This integration is made possible by {px-website}[{px-brand}], the Kubernetes Container Storage Interface driver for connecting {pfa-provider} storage platforms to Kubernetes clusters.
+It supports {pfa} ActiveCluster with block volumes for high availability, which provides synchronous replication between two FlashArrays with zero Recovery Point Objective (RPO) and automatic failover.
+{px} is provided at no additional cost to {pfa-long} customers.
 
 This reference design captures two complementary implementation patterns observed in production and proof-of-concept engagements:
 
